@@ -157,18 +157,43 @@ export default function App() {
   // ---- 盤面のサイズ ----
   const wrapRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const trayRef = useRef<HTMLElement>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const [cell, setCell] = useState(64);
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
+    const sideBySide = window.matchMedia('(width >= 1000px) and (orientation: landscape)');
+    let cardsH = 0;
     const update = () => {
       const byWidth = Math.floor((el.clientWidth - 4) / COLS);
-      const byHeight = Math.floor((window.innerHeight * 0.62) / ROWS);
-      setCell(clamp(Math.min(byWidth, byHeight), 30, 88));
+      let byHeight = Math.floor((window.innerHeight * 0.62) / ROWS);
+      let max = 88;
+      el.style.minHeight = '';
+      const cards = trayRef.current?.querySelectorAll('.tray-card');
+      if (sideBySide.matches && cards?.length) {
+        // トレイを右に並べるときは、盤面の枠の下端が最後の備品カードの下端にそろう大きさにする
+        // （確定オープンの欄は使ううちに高さが変わるので含めない）。ただし盤面が画面の縦に収まる範囲で。
+        // 編集中はカードが伸び縮みするので前の高さを使う
+        const top = el.getBoundingClientRect().top;
+        if (!editingRef.current || cardsH === 0)
+          cardsH = cards[cards.length - 1].getBoundingClientRect().bottom - top;
+        const cs = getComputedStyle(el);
+        const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        const byCards = Math.floor((cardsH - pad) / ROWS);
+        const byViewport = Math.floor((window.innerHeight - (top + window.scrollY) - pad - 10) / ROWS);
+        byHeight = Math.min(byCards, byViewport);
+        max = 200;
+        // マスの大きさを整数に丸めた分の端数は枠を伸ばして埋め、下端をぴったりそろえる
+        if (byCards <= byViewport && byCards <= byWidth) el.style.minHeight = `${cardsH}px`;
+      }
+      setCell(clamp(Math.min(byWidth, byHeight), 30, max));
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
+    if (trayRef.current) ro.observe(trayRef.current);
     window.addEventListener('resize', update);
     return () => {
       ro.disconnect();
@@ -607,7 +632,9 @@ export default function App() {
           />
         </div>
 
-        <section className={`tray ${drag?.source.kind === 'board' && drag.moved ? 'dropzone' : ''}`}>
+        <section
+          ref={trayRef}
+          className={`tray ${drag?.source.kind === 'board' && drag.moved ? 'dropzone' : ''}`}>
           {drag?.source.kind === 'board' && drag.moved && (
             <div className={`dropzone-label ${target && !target.pos ? 'active' : ''}`}>
               盤面の外で離すと外します
