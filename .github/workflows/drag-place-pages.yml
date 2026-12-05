@@ -1,0 +1,83 @@
+name: drag-place (GitHub Pages)
+
+# ドラッグ配置版（drag-place/）をビルドして GitHub Pages に公開する。周回ごとの備品データと
+# ソルバー（wasm）はビルド時に本家から取り込む。
+# 本家が更新されると、Cloudflare Workers の見張り（drag-place/watcher/）が本家をこのフォークの
+# main に取り込み、その push でこのワークフローが動く。定期実行は使わない（60 日で止まるため）。
+# 手動実行では、先に本家を取り込んでからビルドする（見張りが止まっているときの予備）。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync fork with upstream
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 本家がワークフローのファイルを変えた回は GITHUB_TOKEN では取り込めないので、
+          # 失敗しても今の main のままビルドする（その場合は GitHub の画面の Sync fork で取り込む）
+          gh api --method POST "repos/${{ github.repository }}/merge-upstream" -f branch=main --jq .message \
+            || echo "::warning::本家を取り込めませんでした。GitHub の画面の Sync fork で取り込んでください"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # 同梱データの元になった本家のコミットを git の履歴から調べるため、全履歴を取る
+          fetch-depth: 0
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            wasm/target
+          key: cargo-${{ hashFiles('wasm/Cargo.lock') }}
+
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      # 本家と同じ手順・同じ版の wasm-pack でソルバーをビルドする（public/wasm に出力）
+      - name: Build wasm solver
+        uses: ./.github/actions/build-wasm
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: drag-place/package-lock.json
+
+      - name: Build
+        working-directory: drag-place
+        run: |
+          npm ci
+          npm run build
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: drag-place/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

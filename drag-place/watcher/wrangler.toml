@@ -1,0 +1,12 @@
+# 本家の更新を見張る Cloudflare Worker（デプロイ手順は .github/README.md）
+name = "schale-drag-place-watcher"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+# 定期実行だけで使うので、公開 URL（workers.dev）は作らない
+workers_dev = false
+
+[triggers]
+crons = ["*/15 * * * *"] # 15 分ごと
+
+[vars]
+FORK = "Suzu-Gears/schale-inventory-drag-place"
